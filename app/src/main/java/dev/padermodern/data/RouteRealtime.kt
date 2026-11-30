@@ -54,7 +54,7 @@ object RouteRealtime {
             if (slice == null) return LegResult(clean.copy(expectedDepartureDate = match.expectedDepartureDate), false)
             val stops = slice.associateBy { it.id }
             val updated = clean.stations.map { s -> stops[s.id]?.let { fresh ->
-                s.copy(expectedDate = fresh.expectedDate, platform = fresh.platform, canceled = fresh.canceled)
+                s.copy(expectedDate = fresh.expectedDate, platform = fresh.platform ?: s.platform, canceled = fresh.canceled)
             } ?: s }
             val dep = updated.firstOrNull()?.expectedDate ?: match.expectedDepartureDate
             val alighting = updated.lastOrNull()
@@ -74,7 +74,7 @@ object RouteRealtime {
 
     private fun clearForecast(leg: PartialRoute) = leg.copy(
         expectedDepartureDate = null, expectedArrivalDate = null,
-        stations = leg.stations.map { it.copy(expectedDate = null, platform = null, canceled = false) },
+        stations = leg.stations.map { it.copy(expectedDate = null, canceled = false) },
     )
 
     private fun walkDuration(leg: PartialRoute): Long {

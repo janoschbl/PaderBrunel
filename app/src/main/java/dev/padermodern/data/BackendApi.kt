@@ -41,6 +41,8 @@ data class BLeg(
     val to_id: String = "",
     val from_pos: List<Double> = emptyList(),
     val to_pos: List<Double> = emptyList(),
+    val from_track: String = "",
+    val to_track: String = "",
     /** the ride's track as an encoded polyline (precision 5), empty for walks and older backends */
     val geom: String = "",
     val dep: Long = 0,
@@ -171,13 +173,14 @@ object BackendApi {
         return if (gid.startsWith("de:05774:")) "232" + gid.substringAfterLast(":").padStart(5, '0') else gid
     }
 
-    private fun station(id: String, name: String, pos: List<Double>, unix: Long, expected: Long?, canceled: Boolean = false): Station {
+    private fun station(id: String, name: String, pos: List<Double>, unix: Long, expected: Long?, canceled: Boolean = false, track: String = ""): Station {
         val gid = id.removePrefix("de-DELFI_").split(":").take(3).joinToString(":").takeIf { it.startsWith("de:") }
         val planned = iso(unix)
         return Station(
             type = if (id.isEmpty()) "address" else "stop", id = providerId(id), globalId = gid, name = name,
             latitude = pos.getOrNull(0) ?: 0.0, longitude = pos.getOrNull(1) ?: 0.0,
             date = planned, expectedDate = expected?.takeIf { it != unix }?.let(::iso), canceled = canceled,
+            platform = track.ifBlank { null },
         )
     }
 
@@ -205,9 +208,9 @@ object BackendApi {
                     val off = lv?.cancelled == true
                     val fromLabel = if (l.from_id.isEmpty() && k == 0) fromName ?: l.from_name else l.from_name
                     val toLabel = if (l.to_id.isEmpty() && k == it.legs.lastIndex) toName ?: l.to_name else l.to_name
-                    add(station(l.from_id, fromLabel, l.from_pos, l.dep, lv?.dep, off))
+                    add(station(l.from_id, fromLabel, l.from_pos, l.dep, lv?.dep, off, l.from_track))
                     if (!walk) l.via.forEach { v -> add(station(v.id, v.name, emptyList(), v.arr, null)) }
-                    add(station(l.to_id, toLabel, l.to_pos, l.arr, lv?.arr, off))
+                    add(station(l.to_id, toLabel, l.to_pos, l.arr, lv?.arr, off, l.to_track))
                 }
                 PartialRoute(
                     clazz = if (walk) "walkway" else "vehicleRide",

@@ -39,6 +39,10 @@ class Store(context: Context) {
     private val _recents = MutableStateFlow(read("recents"))
     val recents: StateFlow<List<Station>> = _recents
 
+    /** Every place picked so far, newest first: the search ranks by them and finds them without network. */
+    private val _known = MutableStateFlow(read("known").ifEmpty { read("recents") })
+    val known: StateFlow<List<Station>> = _known
+
     private val tripSerializer = ListSerializer(SavedTrip.serializer())
 
     private val _savedTrips = MutableStateFlow(readTrips())
@@ -152,10 +156,19 @@ class Store(context: Context) {
 
     fun addRecent(s: Station) {
         if (s.type == "coord") return
+        rememberPlace(s)
         val next = (listOf(s.copy(date = null, expectedDate = null)) + _recents.value.filterNot { it.key == s.key }).take(8)
         _recents.value = next
         write("recents", next)
     }
+
+    private fun rememberPlace(s: Station) {
+        val next = (listOf(s.copy(date = null, expectedDate = null, platform = null)) + _known.value.filterNot { it.key == s.key }).take(KNOWN_MAX)
+        _known.value = next
+        write("known", next)
+    }
+
+    fun searchContext() = SearchContext(known = _known.value, favorites = _favorites.value)
 
     fun saveTrip(from: Station?, to: Station?) {
         prefs.edit().putString("trip", SrsApi.json.encodeToString(serializer, listOfNotNull(from, to).take(2)))
@@ -170,6 +183,10 @@ class Store(context: Context) {
 
     fun clearRecents() {
         _recents.value = emptyList()
+        _known.value = emptyList()
         write("recents", emptyList())
+        write("known", emptyList())
     }
+
+    private companion object { const val KNOWN_MAX = 80 }
 }

@@ -161,7 +161,7 @@ Für einen Server mit älterer glibc als dein Rechner baust du statisch: `cargo 
 
 ## Lizenz
 
-[The Unlicense](LICENSE). Gemeinfrei, jeder darf damit machen, was er will.
+[MIT](LICENSE). Jeder darf den Code nutzen, ändern und weitergeben, solange der Lizenzhinweis erhalten bleibt.
 
 ## Hinweis
 

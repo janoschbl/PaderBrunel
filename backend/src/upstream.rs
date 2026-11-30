@@ -107,7 +107,13 @@ pub fn coords(place: &str) -> Option<(f64, f64)> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rules { pub transfer_min: u32, pub max_changes: Option<u32> }
 
-pub async fn plan_static(http: &reqwest::Client, from: &str, to: &str, at: i64, arrive: bool, n: u32, rules: Rules) -> Result<Plan, String> {
+/// How far ahead (or back, for arrival searches) one main search looks: the app's three hour window plus the 25 minute look-back and a margin, so a "later" page starts where this one ends. The router counts itineraries, not time: with
+/// `numItineraries=12` a dense city fills up after 40 minutes and the app's three hour list ended there.
+pub const WINDOW_SECS: u32 = (25 + 180 + 5) * 60;
+
+/// Query of one router search. `window` widens the search to that many seconds; `n` stays the minimum count, so a
+/// quiet region still looks beyond the window until it has `n` connections.
+pub fn plan_query(from: &str, to: &str, at: i64, arrive: bool, n: u32, rules: Rules, window: Option<u32>) -> Result<Vec<(&'static str, String)>, String> {
     let time = chrono::DateTime::from_timestamp(at, 0).ok_or("bad time")?.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     // without a minimum, Transitous plans a five minute walk to a train that leaves six minutes after the bus
     // arrives, and the app then drops the connection for breaking the traveller's own minimum
@@ -115,6 +121,12 @@ pub async fn plan_static(http: &reqwest::Client, from: &str, to: &str, at: i64, 
     if arrive { q.push(("arriveBy", "true".into())); }
     if rules.transfer_min > 0 { q.push(("minTransferTime", rules.transfer_min.to_string())); }
     if let Some(m) = rules.max_changes { q.push(("maxTransfers", m.to_string())); }
+    if let Some(w) = window { q.push(("searchWindow", w.to_string())); }
+    Ok(q)
+}
+
+pub async fn plan_static(http: &reqwest::Client, from: &str, to: &str, at: i64, arrive: bool, n: u32, rules: Rules, window: Option<u32>) -> Result<Plan, String> {
+    let q = plan_query(from, to, at, arrive, n, rules, window)?;
     let send = || async {
         let r = http.get(format!("{TRANSITOUS}/v5/plan")).query(&q).send().await.map_err(|e| e.to_string())?;
         if r.status() == reqwest::StatusCode::TOO_MANY_REQUESTS { return Err("429".to_string()); }

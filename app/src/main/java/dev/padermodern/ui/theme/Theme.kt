@@ -61,7 +61,6 @@ fun PaderTheme(mode: ThemeMode = ThemeMode.System, content: @Composable () -> Un
         ThemeMode.Dark -> true
     }
     val ctx = LocalContext.current
-    // minsdk is 31, dynamic color is always available
     val scheme = if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
     androidx.compose.runtime.CompositionLocalProvider(LocalTransitColors provides if (dark) DarkTransit else LightTransit) {
         MaterialExpressiveTheme(

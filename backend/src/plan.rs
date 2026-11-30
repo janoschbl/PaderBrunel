@@ -21,6 +21,11 @@ pub struct Leg {
     /// `[lat, lon]` of start and end, five decimals
     pub from_pos: [f64; 2],
     pub to_pos: [f64; 2],
+    /// planned platform or bus bay at the start and end, empty when unknown
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub from_track: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub to_track: String,
     /// the track of a ride as an encoded polyline (precision 5), thinned to about 25 m; empty for walks
     #[serde(skip_serializing_if = "String::is_empty")]
     pub geom: String,
@@ -137,6 +142,9 @@ fn thin_geometry(g: &Value) -> String {
     encode_polyline(&thin(&pts, 25.0))
 }
 
+/// The planned platform only: `track` can carry a live change, which must not end up in the cached timetable.
+fn track(p: &Value) -> String { s(&p["scheduledTrack"]) }
+
 pub fn parse_transitous(v: &Value, at: i64) -> Result<Plan, String> {
     let its = v["itineraries"].as_array().ok_or_else(|| v["error"].as_str().unwrap_or("no itineraries").to_string())?;
     let itins = its.iter().filter_map(|it| {
@@ -150,6 +158,8 @@ pub fn parse_transitous(v: &Value, at: i64) -> Result<Plan, String> {
             to_id: s(&l["to"]["stopId"]),
             from_pos: pos(&l["from"]),
             to_pos: pos(&l["to"]),
+            from_track: track(&l["from"]),
+            to_track: track(&l["to"]),
             geom: if s(&l["mode"]) == "WALK" { String::new() } else { thin_geometry(&l["legGeometry"]) },
             dep: ts(&l["scheduledStartTime"]).or_else(|| ts(&l["startTime"]))?,
             arr: ts(&l["scheduledEndTime"]).or_else(|| ts(&l["endTime"]))?,
@@ -229,7 +239,7 @@ pub fn drop_hops(it: &mut Itin, transfer: i64) -> bool {
             };
             let leg = Leg {
                 mode: "WALK".into(), line: String::new(), to: String::new(), from_name, to_name: next.from_name.clone(), from_id,
-                to_id: next.from_id.clone(), from_pos, to_pos: next.from_pos, geom: String::new(), dep, arr, via: vec![],
+                to_id: next.from_id.clone(), from_pos, to_pos: next.from_pos, from_track: String::new(), to_track: String::new(), geom: String::new(), dep, arr, via: vec![],
             };
             it.legs.splice(first..j, [leg]);
             it.dep = it.legs[0].dep;
@@ -401,7 +411,7 @@ mod tests {
     }
 
     fn ride(line: &str, from: &str, to: &str, dep: i64, arr: i64) -> Leg {
-        Leg { mode: "REGIONAL_RAIL".into(), line: line.into(), to: "".into(), from_name: "".into(), to_name: "".into(), from_id: from.into(), to_id: to.into(), from_pos: [0.0; 2], to_pos: [0.0; 2], geom: String::new(), dep, arr, via: vec![] }
+        Leg { mode: "REGIONAL_RAIL".into(), line: line.into(), to: "".into(), from_name: "".into(), to_name: "".into(), from_id: from.into(), to_id: to.into(), from_pos: [0.0; 2], to_pos: [0.0; 2], from_track: String::new(), to_track: String::new(), geom: String::new(), dep, arr, via: vec![] }
     }
     fn t(s: &str) -> i64 { chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp() }
 

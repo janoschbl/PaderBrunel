@@ -74,7 +74,7 @@ class RoutePlansTest {
         assertNull(cached.partialRoutes.single().expectedDepartureDate)
         assertNull(cached.partialRoutes.single().stations.first().expectedDate)
         assertEquals(predicted.partialRoutes.single().stations.first().date, cached.partialRoutes.single().stations.first().date)
-        assertNull(cached.partialRoutes.single().stations.first().platform)
+        assertEquals("9", cached.partialRoutes.single().stations.first().platform)
         assertFalse(cached.partialRoutes.single().stations.first().canceled)
     }
 

@@ -122,7 +122,7 @@ class RoutePlans(
         partialRoutes = partialRoutes.map { leg -> leg.copy(
             expectedDepartureDate = null,
             expectedArrivalDate = null,
-            stations = leg.stations.map { it.copy(expectedDate = null, platform = null, canceled = false) },
+            stations = leg.stations.map { it.copy(expectedDate = null, canceled = false) },
         ) },
     )
 

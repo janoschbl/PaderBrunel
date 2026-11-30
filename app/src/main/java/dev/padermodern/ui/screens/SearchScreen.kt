@@ -59,7 +59,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import dev.padermodern.data.SrsApi
+import dev.padermodern.data.StopRanking
+import dev.padermodern.data.StopSearch
 import dev.padermodern.data.Station
 import dev.padermodern.ui.AppViewModel
 import dev.padermodern.ui.components.MessageState
@@ -109,11 +110,13 @@ fun SearchScreen(
             results = emptyList(); loading = false; return@LaunchedEffect
         }
         loading = true
+        val ctx = vm.store.searchContext()
+        results = StopRanking.offline(query, ctx, onlyStops)
         try {
             delay(300)
-            results = SrsApi.searchStations(query.trim(), onlyStops)
+            results = StopSearch.search(query.trim(), onlyStops, ctx)
             loading = false
-            // Speculate only about the best match after typing has settled.
+            // Preview the best match once typing has settled.
             delay(400)
             onPreview?.invoke(results.firstOrNull())
         } catch (e: kotlinx.coroutines.CancellationException) {

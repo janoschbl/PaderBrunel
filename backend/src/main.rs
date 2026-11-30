@@ -129,6 +129,8 @@ impl Req {
 const LOOKBACK: i64 = 25 * 60;
 /// An arrival search also returns connections arriving this long after the requested time.
 const LOOKAHEAD: i64 = 30 * 60;
+/// How long a search waits for the feeder and onward lookups before it answers with the plain connections.
+const EXPAND_WAIT: Duration = Duration::from_millis(3000);
 /// Feeders leaving this much earlier than the router's own choice only add waiting.
 const FEEDER_SPREAD: i64 = 30 * 60;
 
@@ -152,9 +154,12 @@ fn chain(legs: &[plan::Leg]) -> String {
 /// when to leave and which bus to take, so the main trains near the requested time get the other buses that reach
 /// them (feeders) and, for departures, the other buses leaving their arrival stop (onward). A search costs at most
 /// six extra requests to Transitous, a shared community service, all in parallel and cached.
-async fn expand(s: &AppState, from: &str, to: &str, mut p: plan::Plan, r: &Req) -> plan::Plan {
+/// Returns the plan and whether every extra lookup answered. An incomplete plan has fewer ways to each train than the
+/// router knows, so the caller must not keep it for long.
+async fn expand<F, Fut>(from: &str, to: &str, mut p: plan::Plan, r: &Req, wait: Duration, fetch: F) -> (plan::Plan, bool)
+where F: Fn(String, String, i64, bool) -> Fut, Fut: std::future::Future<Output = Option<Arc<plan::Plan>>> + Send + 'static {
     use std::collections::HashSet;
-    if r.variants <= 1 || p.itins.is_empty() { return p; }
+    if r.variants <= 1 || p.itins.is_empty() { return (p, true); }
     let transfer = (r.rules.transfer_min as i64 * 60).max(180);
     // three different main trains with a ride before them: that is where the traveller gets to choose when to leave
     let main = |i: usize| {
@@ -191,11 +196,14 @@ async fn expand(s: &AppState, from: &str, to: &str, mut p: plan::Plan, r: &Req) 
         }
     }
     let rules = r.rules;
-    // variants are optional: when Transitous is slow the plain plan goes out instead of making the search wait
-    let wait = if upstream::record_dir().is_some() { Duration::from_secs(3600) } else { Duration::from_millis(2500) };
-    let results = tokio::time::timeout(wait, futures_util::future::join_all(jobs.iter().map(|(_, _, feeder, a, b, at)| {
-        cached_plan(s, a.clone(), b.clone(), *at, *feeder, 8, rules)
-    }))).await.unwrap_or_else(|_| jobs.iter().map(|_| None).collect());
+    // Variants are optional: when Transitous is slow the plain plan goes out instead of making the search wait. The
+    // lookups keep running in their own tasks, so what they find is cached for the next request.
+    let deadline = tokio::time::Instant::now() + wait;
+    let tasks: Vec<_> = jobs.iter().map(|(_, _, feeder, a, b, at)| tokio::spawn(fetch(a.clone(), b.clone(), *at, *feeder))).collect();
+    let results: Vec<Option<Arc<plan::Plan>>> = futures_util::future::join_all(tasks.into_iter().map(|t| async move {
+        tokio::time::timeout_at(deadline, t).await.ok().and_then(|r| r.ok()).flatten()
+    })).await;
+    let complete = results.iter().all(Option::is_some);
     let mut seen: HashSet<String> = p.itins.iter().map(|i| chain(&i.legs)).collect();
     let mut extra = Vec::new();
     for ((i, t, feeder, ..), found) in jobs.iter().zip(results) {
@@ -229,23 +237,27 @@ async fn expand(s: &AppState, from: &str, to: &str, mut p: plan::Plan, r: &Req) 
     }
     p.itins.extend(extra);
     p.itins.sort_by_key(|i| (i.dep, i.arr));
-    p
+    (p, complete)
 }
 
 /// A plain router answer, shared between searches that ask for the same feeder or onward buses.
 async fn cached_plan(s: &AppState, from: String, to: String, at: i64, arrive: bool, n: u32, rules: upstream::Rules) -> Option<Arc<plan::Plan>> {
     let key = format!("{from}|{to}|{at}|{arrive}|{n}|{}|{:?}", rules.transfer_min, rules.max_changes);
     s.parts.try_get_with(key, async {
-        upstream::plan_static(&s.http, &from, &to, at, arrive, n, rules).await.map(Arc::new)
+        upstream::plan_static(&s.http, &from, &to, at, arrive, n, rules, None).await.map(Arc::new)
     }).await.ok()
 }
 
+#[derive(Debug)]
+enum PlanError { Partial(Arc<plan::Plan>), Failed(String) }
+impl From<String> for PlanError { fn from(e: String) -> Self { PlanError::Failed(e) } }
+
 async fn plan_static(s: &AppState, r: &Req) -> Result<Arc<plan::Plan>, (StatusCode, String)> {
-    s.plans.try_get_with(r.key(), async {
+    let out = s.plans.try_get_with(r.key(), async {
         let f = s.resolved.get(&r.from).await.unwrap_or_else(|| r.from.clone());
         let t = s.resolved.get(&r.to).await.unwrap_or_else(|| r.to.clone());
         let at = if r.arrive { r.at + LOOKAHEAD } else { r.at - LOOKBACK };
-        let (base, from_used, to_used) = match upstream::plan_static(&s.http, &f, &t, at, r.arrive, r.n, r.rules).await {
+        let (base, from_used, to_used) = match upstream::plan_static(&s.http, &f, &t, at, r.arrive, r.n, r.rules, Some(upstream::WINDOW_SECS)).await {
             Err(e) if e.contains("404") => {
                 // unknown stop id: look for a platform of the same stop at the position the app sent
                 let mut changed = false;
@@ -259,28 +271,42 @@ async fn plan_static(s: &AppState, r: &Req) -> Result<Arc<plan::Plan>, (StatusCo
                         }
                     }
                 }
-                if !changed { return Err(e); }
+                if !changed { return Err(PlanError::Failed(e)); }
                 let [f, t] = out;
-                (upstream::plan_static(&s.http, &f, &t, at, r.arrive, r.n, r.rules).await?, f, t)
+                (upstream::plan_static(&s.http, &f, &t, at, r.arrive, r.n, r.rules, Some(upstream::WINDOW_SECS)).await?, f, t)
             }
             other => (other?, f, t),
         };
-        let mut p = expand(s, &from_used, &to_used, base, r).await;
+        // in recording mode (benchmarks) the lookups are throttled to one a second, so they get all the time they need
+        let wait = if upstream::record_dir().is_some() { Duration::from_secs(3600) } else { EXPAND_WAIT };
+        let (mut p, done) = expand(&from_used, &to_used, base, r, wait, |a, b, at, feeder| {
+            let (s, rules) = (s.clone(), r.rules);
+            async move { cached_plan(&s, a, b, at, feeder, 8, rules).await }
+        }).await;
         let transfer = (r.rules.transfer_min as i64 * 60).max(120);
         let mut seen = std::collections::HashSet::new();
         for it in &mut p.itins { plan::drop_hops(it, transfer); }
         // a dropped hop can turn one connection into a copy of another
         p.itins.retain(|it| seen.insert((chain(&it.legs), it.dep, it.arr)));
         p.itins.sort_by_key(|i| (i.dep, i.arr));
-        Ok::<_, String>(Arc::new(p))
-    }).await.map_err(|e| bad_gateway(e))
+        let p = Arc::new(p);
+        // an error is never cached: a plan that lacks buses because Transitous was slow must not be served for ten minutes
+        if done { Ok::<_, PlanError>(p) } else { Err(PlanError::Partial(p)) }
+    }).await;
+    match out {
+        Ok(p) => Ok(p),
+        Err(e) => match &*e {
+            PlanError::Partial(p) => Ok(p.clone()),
+            PlanError::Failed(m) => Err(bad_gateway(m)),
+        },
+    }
 }
 
 /// Board lookups run in parallel; the frame goes out with whatever answered within `LIVE_WAIT`.
 const LIVE_WAIT: Duration = Duration::from_millis(3000);
 
 async fn plan_live(s: &AppState, r: &Req, p: &plan::Plan) -> Result<Arc<plan::Live>, (StatusCode, String)> {
-    s.lives.try_get_with(r.key(), async {
+    s.lives.try_get_with(format!("{}|{}", r.key(), p.itins.len()), async {
         let reqs = plan::wanted(p, chrono::Utc::now().timestamp());
         let fetch = reqs.iter().map(|b| async move {
             let slot = s.boards.try_get_with(b.clone(), async { upstream::slot_board(&s.http, b).await.map(Arc::new) }).await;
@@ -385,4 +411,75 @@ async fn main() {
     let addr = std::env::var("BIND").unwrap_or_else(|_| "0.0.0.0:8080".into());
     tracing::info!("listening on {addr}");
     axum::serve(tokio::net::TcpListener::bind(&addr).await.expect("bind"), app).await.expect("serve");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plan::{Itin, Leg, Plan};
+
+    fn leg(mode: &str, line: &str, from: &str, to: &str, dep: i64, arr: i64) -> Leg {
+        Leg { mode: mode.into(), line: line.into(), to: "".into(), from_name: "".into(), to_name: "".into(), from_id: from.into(), to_id: to.into(),
+              from_pos: [0.0; 2], to_pos: [0.0; 2], from_track: String::new(), to_track: String::new(), geom: String::new(), dep, arr, via: vec![] }
+    }
+    fn req(at: i64) -> Req {
+        Req { from: "home".into(), to: "away".into(), from_pos: None, to_pos: None, at, n: 12, rules: upstream::Rules { transfer_min: 3, max_changes: Some(2) },
+              arrive: false, variants: 4 }
+    }
+    /// A bus to a train at 20:15 (t = 12_000), the shape of the Marsenweg to Geseke search.
+    fn base() -> Plan {
+        let legs = vec![leg("BUS", "2", "home", "hbf", 10_000, 10_900), leg("REGIONAL_RAIL", "RB89", "hbf", "away", 12_000, 15_000)];
+        Plan { t: "plan", at: 0, itins: vec![Itin { dep: 10_000, arr: 15_000, changes: 1, legs }] }
+    }
+    /// What the router answers for "home to hbf, arrive by 12_000": two more buses.
+    fn feeders() -> Arc<Plan> {
+        let it = |line: &str, dep: i64| Itin { dep, arr: dep + 900, changes: 0, legs: vec![leg("BUS", line, "home", "hbf", dep, dep + 900)] };
+        Arc::new(Plan { t: "plan", at: 0, itins: vec![it("R50", 9_300), it("456", 9_600)] })
+    }
+    fn lines(p: &Plan) -> Vec<String> { p.itins.iter().map(|i| chain(&i.legs)).collect() }
+
+    #[tokio::test] async fn answered_lookups_add_the_other_buses() {
+        let (p, complete) = expand("home", "away", base(), &req(10_000), Duration::from_secs(1), |_, _, _, feeder| async move { feeder.then(feeders) }).await;
+        assert!(complete);
+        assert_eq!(p.itins.len(), 3, "{:?}", lines(&p));
+    }
+
+    #[tokio::test] async fn slow_lookups_give_the_plain_plan_marked_incomplete_and_keep_running() {
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = done.clone();
+        let (p, complete) = expand("home", "away", base(), &req(10_000), Duration::from_millis(50), move |_, _, _, _| {
+            let flag = flag.clone();
+            async move { tokio::time::sleep(Duration::from_millis(300)).await; flag.store(true, std::sync::atomic::Ordering::Relaxed); Some(feeders()) }
+        }).await;
+        assert!(!complete, "a plan without its buses must not be cached");
+        assert_eq!(p.itins.len(), 1);
+        assert!(!done.load(std::sync::atomic::Ordering::Relaxed));
+        // the lookup was not cancelled: its answer lands in the cache for the next request
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(done.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    #[tokio::test] async fn one_failed_lookup_keeps_the_others_and_is_incomplete() {
+        let (p, complete) = expand("home", "away", base(), &req(10_000), Duration::from_secs(1), |_, _, _, feeder| async move { if feeder { Some(feeders()) } else { None } }).await;
+        assert!(complete);
+        assert!(p.itins.len() > 1);
+        let r = Req { arrive: false, ..req(10_000) };
+        // a base that also has an onward bus to look up: its failure marks the plan incomplete, the feeders stay
+        let mut b = base();
+        b.itins[0].legs.push(leg("BUS", "9", "away", "end", 15_600, 16_200));
+        let (p, complete) = expand("home", "end", b, &r, Duration::from_secs(1), |_, _, _, feeder| async move { if feeder { Some(feeders()) } else { None } }).await;
+        assert!(!complete);
+        assert!(p.itins.len() > 1);
+    }
+
+    #[test] fn main_search_asks_for_the_whole_window_and_feeders_do_not() {
+        let rules = upstream::Rules { transfer_min: 3, max_changes: Some(2) };
+        let get = |q: &[(&str, String)], k: &str| q.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+        let main = upstream::plan_query("a", "b", 0, false, 12, rules, Some(upstream::WINDOW_SECS)).unwrap();
+        assert_eq!(get(&main, "searchWindow").as_deref(), Some("12600"));
+        assert_eq!(get(&main, "numItineraries").as_deref(), Some("12"));
+        let feeder = upstream::plan_query("a", "b", 0, true, 8, rules, None).unwrap();
+        assert_eq!(get(&feeder, "searchWindow"), None);
+        assert_eq!(get(&feeder, "arriveBy").as_deref(), Some("true"));
+    }
 }

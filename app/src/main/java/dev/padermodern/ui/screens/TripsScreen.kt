@@ -23,6 +23,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Place
@@ -389,11 +392,10 @@ fun RouteCard(r: Route, saved: Boolean, fastest: Boolean, modifier: Modifier = M
                     Text(r.arrivalDate.hhmm(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     DelayTag(arrDelay, tc.late, tc.onTime)
                     if (fastest) {
-                        val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                         Icon(
-                            Icons.Rounded.Star, "Schnellste Verbindung für diesen Anschluss",
-                            Modifier.padding(start = 6.dp, bottom = 3.dp).size(18.dp),
-                            tint = if (dark) androidx.compose.ui.graphics.Color(0xFFFFD166) else androidx.compose.ui.graphics.Color(0xFFE8A100),
+                            Icons.Rounded.Bolt, "Schnellste Verbindung für diesen Anschluss",
+                            Modifier.padding(start = 6.dp).size(20.dp).align(Alignment.CenterVertically),
+                            tint = androidx.compose.ui.graphics.Color(if (MaterialTheme.colorScheme.background.luminance() < 0.5f) 0xFFFFD166 else 0xFFE8A100),
                         )
                     }
                 }

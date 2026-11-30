@@ -71,15 +71,17 @@ object EfaApi {
     }
 
     /** Name lookup in about 0.4 s, the provider's `stations` call often answers 502 first. */
-    suspend fun searchStations(name: String): List<Station> {
+    suspend fun searchStations(name: String): List<Station> = search(name).let { if (it.confident) it.stations else emptyList() }
+
+    /** Every hit of the EFA and whether it names one best match. The hits come in no useful order, see [StopRanking]. */
+    class Hits(val stations: List<Station>, val confident: Boolean)
+
+    suspend fun search(name: String): Hits {
         val body = SrsApi.getUrl(
             "https://efa.vrr.de/standard/XML_STOPFINDER_REQUEST",
             mapOf("outputFormat" to "rapidJSON", "coordOutputFormat" to "WGS84[dd.ddddd]", "type_sf" to "any", "name_sf" to name),
         )
-        // Vague names ("Geseke") rank an unrelated stop first; only a confident best match is trusted over the provider.
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            if (confident(body)) parseLocations(body) else emptyList()
-        }
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Hits(parseLocations(body), confident(body)) }
     }
 
     fun confident(body: String): Boolean {

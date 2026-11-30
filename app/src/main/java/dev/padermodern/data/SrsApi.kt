@@ -139,25 +139,37 @@ object SrsApi {
     suspend fun searchStations(name: String, onlyStations: Boolean = false): List<Station> =
         stationCache.get("search|${name.trim()}|$onlyStations") {
             val efa = try {
-                Pm.time("efa stations") { EfaApi.searchStations(name.trim()) }
+                Pm.time("efa stations") { EfaApi.search(name.trim()) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Pm.note("efa stations failed: $e")
                 null
             }
-            if (!efa.isNullOrEmpty() && (!onlyStations || efa.any { it.isStop })) {
-                return@get if (onlyStations) efa.filter { it.isStop } else efa
+            fun usable(l: List<Station>) = if (onlyStations) l.filter { it.isStop } else l
+            // The EFA lists its hits in no useful order; the ranking puts the station named like the query first.
+            if (efa != null && efa.confident && usable(efa.stations).isNotEmpty()) {
+                return@get StopRanking.rank(name, usable(efa.stations))
             }
-            request(
-                "stations",
-                mapOf(
-                    "name" to name.trim(),
-                    "showStreets" to "true",
-                    "onlyKnown" to "false",
-                    "onlyStations" to onlyStations.toString(),
-                ),
-            )
+            // Vague names ("Geseke") have no confident EFA hit: the provider and the EFA are ranked together, and a
+            // provider that answers 502 no longer takes the EFA's hits with it.
+            val provider: List<Station> = try {
+                request(
+                    "stations",
+                    mapOf(
+                        "name" to name.trim(),
+                        "showStreets" to "true",
+                        "onlyKnown" to "false",
+                        "onlyStations" to onlyStations.toString(),
+                    ),
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (efa == null || usable(efa.stations).isEmpty()) throw e
+                emptyList()
+            }
+            StopRanking.rank(name, usable(provider + efa?.stations.orEmpty()))
         }
 
     suspend fun nearbyStations(lat: Double, lon: Double, distance: Int = 800): List<Station> =
