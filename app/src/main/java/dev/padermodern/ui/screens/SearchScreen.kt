@@ -224,7 +224,7 @@ fun SearchScreen(
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 8.dp),
+        modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
     )

@@ -282,7 +282,7 @@ fun SectionTitle(text: String) {
         text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 6.dp),
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp),
     )
 }
 
@@ -310,7 +310,7 @@ private fun SavedTripCard(vm: AppViewModel, t: SavedTrip, modifier: Modifier, on
     }
 }
 
-private fun dayLabel(iso: String?): String {
+internal fun dayLabel(iso: String?): String {
     val d = dev.padermodern.data.parseTime(iso)?.toLocalDate() ?: return ""
     return when (d) {
         LocalDate.now() -> "Heute"

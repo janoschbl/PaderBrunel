@@ -1,18 +1,12 @@
 package dev.padermodern.ui.screens
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.width
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,235 +16,215 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.padermodern.data.RouteStyle
+import dev.padermodern.data.Station
 import dev.padermodern.data.ThemeMode
 import dev.padermodern.data.hhmm
 import dev.padermodern.ui.AppViewModel
 import dev.padermodern.ui.components.PageHeader
+import dev.padermodern.ui.components.Segmented
 import dev.padermodern.ui.components.RouteText
 import dev.padermodern.ui.components.StatusBarScrim
-import dev.padermodern.data.Station
+import kotlin.math.abs
 
-private val ItemColors @Composable get() = ListItemDefaults.colors(containerColor = Color.Transparent)
+private val TransferOptions = listOf(0, 3, 5, 8, 10)
+/** 0 is "Aus": the trip bar is off. */
+private val LeadOptions = listOf(0, 10, 30, 60)
+private val Inset = 20.dp
+private val PillModifier = Modifier.fillMaxWidth().padding(horizontal = Inset, vertical = 8.dp)
 
+/** Section title on the same 20 dp inset as the page title. */
 @Composable
-private fun ProfileSection(text: String) {
+private fun ProfileSection(text: String, first: Boolean = false) {
     Text(
         text,
         style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
+        modifier = Modifier.padding(start = Inset, end = Inset, top = if (first) 4.dp else 28.dp, bottom = 4.dp),
     )
 }
 
 @Composable
-private fun ProfileHint(text: String) {
+private fun ProfileHint(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
+        modifier.padding(horizontal = Inset, vertical = 4.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
     )
 }
 
+/** One row: optional icon, title with supporting text, trailing control. Text starts on the 20 dp inset when there is no icon. */
 @Composable
-private fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, tag: (T) -> String) {
-    val index = options.indexOf(selected).coerceAtLeast(0)
-    val pill = RoundedCornerShape(50)
-    BoxWithConstraints(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(48.dp)
-            .clip(pill).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+private fun SettingRow(
+    title: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    supporting: String? = null,
+    icon: ImageVector? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = Inset, end = if (trailing != null) 16.dp else Inset, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val segment = maxWidth / options.size
-        val offset by animateDpAsState(
-            segment * index,
-            spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-            label = "segmentOffset",
-        )
-        Box(
-            Modifier.offset(offset).width(segment).fillMaxHeight().padding(4.dp)
-                .clip(pill).background(MaterialTheme.colorScheme.primary),
-        )
-        Row(Modifier.fillMaxSize()) {
-            options.forEach { m ->
-                val active = selected == m
-                val color by animateColorAsState(
-                    if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    label = "segmentText",
-                )
-                Box(
-                    Modifier.weight(1f).fillMaxHeight().clip(pill).testTag(tag(m))
-                        .clickable(role = Role.Tab, onClick = { onSelect(m) }),
-                    contentAlignment = Alignment.Center,
-                ) { Text(label(m), style = MaterialTheme.typography.labelLarge, color = color) }
-            }
+        if (icon != null) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(16.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            ProvideTextStyle(MaterialTheme.typography.bodyLarge) { title() }
+            if (supporting != null) Text(supporting, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
         }
     }
 }
 
-private enum class ProfileTab(val label: String) { Saved("Gemerkt"), Settings("Einstellungen") }
+@Composable
+private fun SettingRow(title: String, modifier: Modifier = Modifier, supporting: String? = null, icon: ImageVector? = null, trailing: (@Composable () -> Unit)? = null) =
+    SettingRow({ Text(title) }, modifier, supporting, icon, trailing)
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ProfileScreen(vm: AppViewModel, onInfo: () -> Unit, onTrip: (String) -> Unit, onStation: (Station) -> Unit) {
+    val store = vm.store
+    val trips by store.savedTrips.collectAsState()
+    val favorites by store.favorites.collectAsState()
+    var settings by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = settings) { settings = false }
+
+    if (settings) {
+        SettingsPage(vm, onInfo) { settings = false }
+        return
+    }
+
+    val remove: @Composable (() -> Unit) -> Unit = { onClick ->
+        IconButton(onClick = onClick) { Icon(Icons.Rounded.Close, "Entfernen", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().testTag("saved_list"), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item {
+                PageHeader(
+                    "Profil",
+                    actions = { IconButton(onClick = { settings = true }, Modifier.testTag("open_settings")) { Icon(Icons.Rounded.Settings, "Einstellungen") } },
+                    subtitle = { Text("Gemerktes", maxLines = 1) },
+                )
+            }
+            item { ProfileSection("Fahrten", first = true) }
+            if (trips.isEmpty()) item { ProfileHint("Noch nichts gemerkt. Tippe in den Verbindungsdetails auf den Stern.") }
+            else items(trips, key = { "trip_${it.id}" }) { t ->
+                val r = vm.routeFor(t)
+                SettingRow(
+                    title = { RouteText(t.fromName, t.toName, fontWeight = FontWeight.Medium) },
+                    supporting = "${dayLabel(r.departureDate)} · ${r.departureDate.hhmm()} – ${r.arrivalDate.hhmm()}",
+                    icon = Icons.Rounded.Star,
+                    trailing = { remove { store.removeTrip(t.id) } },
+                    modifier = Modifier.clickable { onTrip(t.id) },
+                )
+            }
+            item { ProfileSection("Haltestellen") }
+            if (favorites.isEmpty()) item { ProfileHint("Noch keine Favoriten. Tippe in den Abfahrten einer Haltestelle auf den Stern.") }
+            else items(favorites, key = { "stop_${it.key}" }) { s ->
+                SettingRow(
+                    title = { Text(s.name.orEmpty(), fontWeight = FontWeight.Medium, maxLines = 1) },
+                    supporting = s.locality,
+                    icon = Icons.Rounded.Place,
+                    trailing = { remove { store.toggleFavorite(s) } },
+                    modifier = Modifier.clickable(enabled = s.isRealStop) { onStation(s) },
+                )
+            }
+        }
+        StatusBarScrim()
+    }
+}
+
+@Composable
+private fun SettingsPage(vm: AppViewModel, onInfo: () -> Unit, onBack: () -> Unit) {
     val store = vm.store
     val theme by store.themeMode.collectAsState()
     val bar by store.tripBar.collectAsState()
     val lead by store.leadMinutes.collectAsState()
     val prefs by store.tripPrefs.collectAsState()
-    val trips by store.savedTrips.collectAsState()
-    val favorites by store.favorites.collectAsState()
     val recents by store.recents.collectAsState()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    val current = ProfileTab.entries[tab]
+    // older builds stored 15 or 45 from a slider, show the nearest option
+    val leadShown = LeadOptions.drop(1).minBy { abs(it - lead) }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag("settings_list"), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item { PageHeader("Profil", "Gemerktes und Einstellungen") }
+            item { PageHeader("Einstellungen", "App und Verbindungssuche", onBack = onBack) }
+
+            // every setting: title, one pill, a line of explanation
+            item { ProfileSection("Darstellung", first = true) }
+            item { Segmented(ThemeMode.entries, theme, { it.label }, { store.setThemeMode(it) }, { "theme_${it.name}" }, PillModifier) }
+
+            item { ProfileSection("Verbindungssuche") }
+            item { Segmented(RouteStyle.entries, prefs.style, { it.label }, { store.setTripPrefs(prefs.copy(style = it)) }, { "style_${it.name}" }, PillModifier) }
+            item { ProfileHint(prefs.style.hint) }
+
+            item { ProfileSection("Umstiegszeit") }
             item {
-                Segmented(ProfileTab.entries, current, { it.label }, { tab = it.ordinal }, { "profile_${it.name}" })
-                Spacer(Modifier.height(4.dp))
+                // older builds allowed any minute, show the nearest option
+                val shown = TransferOptions.minBy { abs(it - prefs.minTransferMin) }
+                Segmented(
+                    TransferOptions, shown, { "$it" }, { store.setTripPrefs(prefs.copy(minTransferMin = it)) },
+                    { "transfer_$it" }, PillModifier, accessibilityLabel = { "$it Minuten" },
+                )
+                if (shown != prefs.minTransferMin) ProfileHint("Gespeicherter Puffer: ${prefs.minTransferMin} Minuten.")
             }
+            item { ProfileHint("Minuten Puffer zwischen Ankunft und Weiterfahrt. Knappere Verbindungen werden nicht angezeigt.") }
 
-            if (current == ProfileTab.Saved) {
-                item { ProfileSection("Fahrten") }
-                if (trips.isEmpty()) item { ProfileHint("Noch nichts gemerkt. Tippe in den Verbindungsdetails auf den Stern.") }
-                else items(trips, key = { it.id }) { t ->
-                    val r = vm.routeFor(t)
-                    ListItem(
-                        headlineContent = { RouteText(t.fromName, t.toName) },
-                        supportingContent = { Text("${r.departureDate.hhmm()} – ${r.arrivalDate.hhmm()}") },
-                        leadingContent = { Icon(Icons.Rounded.Star, null, tint = MaterialTheme.colorScheme.primary) },
-                        trailingContent = { IconButton(onClick = { store.removeTrip(t.id) }) { Icon(Icons.Rounded.Close, "Entfernen") } },
-                        colors = ItemColors,
-                        modifier = Modifier.clickable { onTrip(t.id) },
-                    )
-                }
-                item { ProfileSection("Haltestellen") }
-                if (favorites.isEmpty()) item { ProfileHint("Noch keine Favoriten. Tippe in den Abfahrten einer Haltestelle auf den Stern.") }
-                else items(favorites, key = { it.key }) { s ->
-                    ListItem(
-                        headlineContent = { Text(s.name.orEmpty(), maxLines = 1) },
-                        supportingContent = s.locality?.let { { Text(it) } },
-                        leadingContent = { Icon(Icons.Rounded.Place, null, tint = MaterialTheme.colorScheme.primary) },
-                        trailingContent = { IconButton(onClick = { store.toggleFavorite(s) }) { Icon(Icons.Rounded.Close, "Entfernen") } },
-                        colors = ItemColors,
-                        modifier = Modifier.clickable(enabled = s.isRealStop) { onStation(s) },
-                    )
-                }
-            } else {
-                item { ProfileSection("Darstellung") }
-                item { Segmented(ThemeMode.entries, theme, { it.label }, { store.setThemeMode(it) }, { "theme_${it.name}" }) }
-
-                item { ProfileSection("Verbindungssuche") }
-                item { Segmented(RouteStyle.entries, prefs.style, { it.label }, { store.setTripPrefs(prefs.copy(style = it)) }, { "style_${it.name}" }) }
-                item { ProfileHint(prefs.style.hint) }
-                item {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        Text("Mindest-Umstiegszeit", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    Segmented(listOf(0, 3, 5, 8, 10), prefs.minTransferMin, { "$it" }, { store.setTripPrefs(prefs.copy(minTransferMin = it)) }, { "transfer_$it" })
-                }
-                item { ProfileHint("Minuten zwischen Ankunft und Weiterfahrt. Knappere Verbindungen werden nicht angezeigt.") }
-                item {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        Text("Ergebnisliste", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    Segmented(listOf(true, false), prefs.variety, { if (it) "Mehr Varianten" else "Mehr Züge" }, { store.setTripPrefs(prefs.copy(variety = it)) }, { "variety_$it" })
-                }
-                item { ProfileHint(if (prefs.variety) "Bis zu vier Wege zu jedem Zug, zeitversetzt, damit du wählen kannst, wann du losgehst." else "Mehr Züge, jeweils nur der beste Weg dorthin.") }
-                item {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        Text("Maximale Umstiege", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    Segmented(listOf(0, 1, 2), prefs.maxChanges, { if (it == 0) "Direkt" else "$it" }, { store.setTripPrefs(prefs.copy(maxChanges = it)) }, { "changes_$it" })
-                }
-
-                item { ProfileSection("Reisebegleiter") }
-                item {
-                    ListItem(
-                        headlineContent = { Text("Leiste für gemerkte Fahrten") },
-                        supportingContent = { Text("Schnellzugriff auf deine laufende Fahrt über der Navigation") },
-                        trailingContent = { Switch(checked = bar, onCheckedChange = { store.setTripBar(it) }, modifier = Modifier.testTag("bar_switch")) },
-                        colors = ItemColors,
-                    )
-                }
-                if (bar) item {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        Text("Anzeigen ab", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    Segmented(listOf(15, 30, 60), lead, { "$it min" }, { store.setLeadMinutes(it) }, { "lead_$it" })
-                }
-
-                item { ProfileSection("Netz") }
-                item {
-                    ListItem(
-                        headlineContent = { Text("Störungen & Liniennetz") },
-                        supportingContent = { Text("Meldungen, alle Linien und Netzpläne") },
-                        leadingContent = { Icon(Icons.Rounded.Warning, null, tint = MaterialTheme.colorScheme.primary) },
-                        trailingContent = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null) },
-                        colors = ItemColors,
-                        modifier = Modifier.clickable(onClick = onInfo).testTag("open_info"),
-                    )
-                }
-
-                item { ProfileSection("Daten") }
-                item {
-                    ListItem(
-                        headlineContent = { Text("Suchverlauf löschen") },
-                        supportingContent = { Text(if (recents.isEmpty()) "Kein Verlauf vorhanden" else "${recents.size} zuletzt gesuchte Orte") },
-                        leadingContent = { Icon(Icons.Rounded.History, null, tint = MaterialTheme.colorScheme.primary) },
-                        colors = ItemColors,
-                        modifier = Modifier.clickable(enabled = recents.isNotEmpty()) { store.clearRecents() },
-                    )
-                }
-                item {
-                    ListItem(
-                        headlineContent = { Text("PaderModern") },
-                        supportingContent = { Text("Inoffizieller Client für die PaderSprinter-Fahrplandaten") },
-                        leadingContent = { Icon(Icons.Rounded.Info, null, tint = MaterialTheme.colorScheme.primary) },
-                        colors = ItemColors,
-                    )
-                }
+            item { ProfileSection("Reisebegleiter") }
+            item {
+                Segmented(
+                    LeadOptions, if (bar) leadShown else 0, { if (it == 0) "Aus" else "$it" },
+                    store::setTripBarOption,
+                    { "lead_$it" }, PillModifier,
+                    accessibilityLabel = { if (it == 0) "Aus" else "$it Minuten vor Abfahrt" },
+                )
             }
+            item { ProfileHint(if (bar) "Zeigt eine gemerkte Fahrt $lead Minuten vor Abfahrt über der Navigation." else "Gemerkte Fahrten erscheinen nicht über der Navigation.") }
+
+            item { ProfileSection("Mehr") }
+            item {
+                SettingRow(
+                    "Störungen & Liniennetz", icon = Icons.Rounded.Warning,
+                    modifier = Modifier.clickable(onClick = onInfo).testTag("open_info"),
+                ) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.padding(end = 4.dp)) }
+            }
+            item {
+                SettingRow(
+                    "Suchverlauf löschen", supporting = if (recents.isEmpty()) "Leer" else "${recents.size} Orte", icon = Icons.Rounded.History,
+                    modifier = Modifier.clickable(enabled = recents.isNotEmpty()) { store.clearRecents() },
+                )
+            }
+            item { SettingRow("PaderModern", supporting = "Inoffizieller Client für die PaderSprinter-Fahrplandaten", icon = Icons.Rounded.Info) }
         }
         StatusBarScrim()
     }

@@ -16,6 +16,7 @@ enum class RouteStyle(val label: String, val hint: String) {
 data class TripPrefs(
     val style: RouteStyle = RouteStyle.Balanced,
     val minTransferMin: Int = 3,
+    /** No setting: the ranking already prefers fewer changes, this only caps the search. */
     val maxChanges: Int = 2,
     /** True: up to four ways to reach each train, staggered by when to leave. False: more trains, the best way each. */
     val variety: Boolean = true,
@@ -63,7 +64,6 @@ class Store(context: Context) {
         TripPrefs(
             style = runCatching { RouteStyle.valueOf(prefs.getString("routeStyle", null) ?: "") }.getOrDefault(RouteStyle.Balanced),
             minTransferMin = prefs.getInt("minTransfer", 3),
-            maxChanges = prefs.getInt("maxChanges", 2),
             variety = prefs.getBoolean("variety", true),
         ),
     )
@@ -83,7 +83,7 @@ class Store(context: Context) {
 
     fun setTripPrefs(p: TripPrefs) {
         _tripPrefs.value = p
-        prefs.edit().putString("routeStyle", p.style.name).putInt("minTransfer", p.minTransferMin).putInt("maxChanges", p.maxChanges)
+        prefs.edit().putString("routeStyle", p.style.name).putInt("minTransfer", p.minTransferMin)
             .putBoolean("variety", p.variety).apply()
     }
 
@@ -92,14 +92,15 @@ class Store(context: Context) {
         prefs.edit().putString("theme", m.name).apply()
     }
 
-    fun setTripBar(on: Boolean) {
+    fun setTripBarOption(minutes: Int) {
+        val on = minutes > 0
+        val edit = prefs.edit().putBoolean("tripBar", on)
+        if (on) {
+            _leadMinutes.value = minutes
+            edit.putInt("leadMinutes", minutes)
+        }
         _tripBar.value = on
-        prefs.edit().putBoolean("tripBar", on).apply()
-    }
-
-    fun setLeadMinutes(m: Int) {
-        _leadMinutes.value = m
-        prefs.edit().putInt("leadMinutes", m).apply()
+        edit.apply()
     }
 
     private fun readTrips(): List<SavedTrip> {

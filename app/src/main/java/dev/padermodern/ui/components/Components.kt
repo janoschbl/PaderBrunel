@@ -1,6 +1,14 @@
 package dev.padermodern.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
@@ -31,6 +39,12 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -260,21 +274,33 @@ fun PageHeader(
     actions: @Composable RowScope.() -> Unit = {},
     subtitle: @Composable (() -> Unit)? = null,
 ) {
-    Row(
-        modifier.fillMaxWidth().statusBarsPadding().height(PageHeaderHeight).padding(start = if (onBack != null) 8.dp else 20.dp, end = 12.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        if (onBack != null) {
-            IconButton(onClick = onBack, Modifier.padding(top = 20.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Zurück") }
-        }
-        Column(Modifier.weight(1f).padding(top = 24.dp)) {
+    val text: @Composable (Modifier) -> Unit = { m ->
+        Column(m) {
             Text(title, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black, maxLines = 1)
             Spacer(Modifier.height(4.dp))
             if (subtitle != null) CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
                 ProvideTextStyle(MaterialTheme.typography.titleMedium, subtitle)
             }
         }
-        Row(Modifier.padding(top = 20.dp), content = actions)
+    }
+    if (onBack == null) {
+        Row(
+            modifier.fillMaxWidth().statusBarsPadding().height(PageHeaderHeight).padding(start = 20.dp, end = 12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            text(Modifier.weight(1f).padding(top = 24.dp))
+            Row(Modifier.padding(top = 20.dp), content = actions)
+        }
+    } else {
+        // back arrow on its own row, so the title keeps the same 20 dp inset as the content below
+        Column(modifier.fillMaxWidth().statusBarsPadding().padding(bottom = 16.dp)) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Zurück") }
+                Spacer(Modifier.weight(1f))
+                actions()
+            }
+            text(Modifier.padding(horizontal = 20.dp))
+        }
     }
 }
 
@@ -363,4 +389,56 @@ fun TimelineRail(
             }
         },
     )
+}
+
+/** The one single-choice control of the app: a pill with a sliding dark indicator, equally wide segments. */
+@Composable
+fun <T> Segmented(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+    tag: (T) -> String,
+    modifier: Modifier = Modifier,
+    accessibilityLabel: ((T) -> String)? = null,
+) {
+    val index = options.indexOf(selected).coerceAtLeast(0)
+    val pill = RoundedCornerShape(50)
+    BoxWithConstraints(modifier.clip(pill).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        val segment = maxWidth / options.size
+        val offset by animateDpAsState(
+            segment * index,
+            spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
+            label = "segmentOffset",
+        )
+        Box(Modifier.matchParentSize()) {
+            Box(Modifier.offset(offset).width(segment).fillMaxHeight().padding(4.dp).clip(pill).background(MaterialTheme.colorScheme.primary))
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min).selectableGroup()) {
+            options.forEach { m ->
+                val active = selected == m
+                val color by animateColorAsState(
+                    if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    label = "segmentText",
+                )
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().clip(pill).testTag(tag(m))
+                        .selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(m) }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label(m),
+                        Modifier.padding(vertical = 8.dp).then(
+                            if (accessibilityLabel == null) Modifier else Modifier.clearAndSetSemantics {
+                                contentDescription = accessibilityLabel(m)
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = color,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
 }
