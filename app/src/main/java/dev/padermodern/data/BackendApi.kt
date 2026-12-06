@@ -28,7 +28,8 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
-@Serializable data class BVia(val id: String = "", val name: String = "", val arr: Long = 0, val dep: Long = 0)
+/** `pos` is `[lat, lon]`, missing from backends older than the one that sends it. */
+@Serializable data class BVia(val id: String = "", val name: String = "", val arr: Long = 0, val dep: Long = 0, val pos: List<Double> = emptyList())
 
 @Serializable
 data class BLeg(
@@ -173,7 +174,7 @@ object BackendApi {
         return if (gid.startsWith("de:05774:")) "232" + gid.substringAfterLast(":").padStart(5, '0') else gid
     }
 
-    private fun station(id: String, name: String, pos: List<Double>, unix: Long, expected: Long?, canceled: Boolean = false, track: String = ""): Station {
+    private fun station(id: String, name: String, pos: List<Double>, unix: Long, expected: Long?, canceled: Boolean = false, track: String = "", departure: Long? = null): Station {
         val gid = id.removePrefix("de-DELFI_").split(":").take(3).joinToString(":").takeIf { it.startsWith("de:") }
         val planned = iso(unix)
         return Station(
@@ -181,6 +182,7 @@ object BackendApi {
             latitude = pos.getOrNull(0) ?: 0.0, longitude = pos.getOrNull(1) ?: 0.0,
             date = planned, expectedDate = expected?.takeIf { it != unix }?.let(::iso), canceled = canceled,
             platform = track.ifBlank { null },
+            departure = departure?.takeIf { it > unix }?.let(::iso),
         )
     }
 
@@ -209,7 +211,7 @@ object BackendApi {
                     val fromLabel = if (l.from_id.isEmpty() && k == 0) fromName ?: l.from_name else l.from_name
                     val toLabel = if (l.to_id.isEmpty() && k == it.legs.lastIndex) toName ?: l.to_name else l.to_name
                     add(station(l.from_id, fromLabel, l.from_pos, l.dep, lv?.dep, off, l.from_track))
-                    if (!walk) l.via.forEach { v -> add(station(v.id, v.name, emptyList(), v.arr, null)) }
+                    if (!walk) l.via.forEach { v -> add(station(v.id, v.name, v.pos, v.arr, null, departure = v.dep)) }
                     add(station(l.to_id, toLabel, l.to_pos, l.arr, lv?.arr, off, l.to_track))
                 }
                 PartialRoute(
@@ -221,6 +223,7 @@ object BackendApi {
                     shortName = l.line.takeIf { s -> !walk && s.isNotEmpty() },
                     encodedPath = l.geom.takeIf { s -> s.isNotEmpty() },
                     trainLabel = if (l.mode == "HIGHSPEED_RAIL") "ICE" else null,
+                    product = l.mode.takeIf { s -> !walk && s.isNotEmpty() },
                     lineDirection = l.to.takeIf { s -> !walk && s.isNotEmpty() },
                     transferTime = if (walk) ((l.arr - l.dep + 59) / 60).toInt() else null,
                     departureDate = iso(l.dep), arrivalDate = iso(l.arr),

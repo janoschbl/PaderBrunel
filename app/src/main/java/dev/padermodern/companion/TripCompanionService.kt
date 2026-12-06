@@ -22,7 +22,7 @@ import androidx.core.content.ContextCompat
 import dev.padermodern.MainActivity
 import dev.padermodern.R
 import dev.padermodern.data.JourneyFix
-import dev.padermodern.data.JourneyProgress
+import dev.padermodern.data.RideTracker
 import dev.padermodern.data.LiveTrip
 import dev.padermodern.data.Route
 import dev.padermodern.data.SrsApi
@@ -39,7 +39,7 @@ class TripCompanionService : Service(), LocationListener {
     private val locations by lazy { getSystemService(LocationManager::class.java) }
     private lateinit var speech: JourneySpeech
     private var route: Route? = null
-    private var progress: JourneyProgress? = null
+    private var progress: RideTracker? = null
     private var latestFix: Location? = null
     private var session: Job? = null
     private var ending: Job? = null
@@ -103,7 +103,7 @@ class TripCompanionService : Service(), LocationListener {
         locations.removeUpdates(this)
         latestFix = null
         route = snapshot
-        progress = JourneyProgress(leg.stations)
+        progress = RideTracker.forLeg(leg)
         started = SystemClock.elapsedRealtime()
         TripCompanion.mutableState.value = TripCompanion.state.value.copy(
             tripId = prefs.getString("tripId", null), legIndex = legIndex, running = true,
@@ -113,7 +113,7 @@ class TripCompanionService : Service(), LocationListener {
         try {
             ServiceCompat.startForeground(this, NOTICE, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
             val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).filter { locations.isProviderEnabled(it) }
-            providers.forEach { locations.requestLocationUpdates(it, 3_000, 0f, this) }
+            providers.forEach { locations.requestLocationUpdates(it, 1_000, 0f, this) }
             session = scope.launch {
                 launch {
                     while (isActive) {
@@ -186,7 +186,7 @@ class TripCompanionService : Service(), LocationListener {
         val changed = busMatch.observe(key, index, timestamp, gpsNext)
         updateBusStatus()
         if (changed != null && busMatch.matched) {
-            val announcement = engine.confirmBusNextStop(changed)
+            val announcement = engine.confirmBusNextStop(changed, System.currentTimeMillis())
             TripCompanion.mutableState.value = TripCompanion.state.value.copy(
                 message = "Nächster Halt: ${leg.stations.getOrNull(changed)?.name.orEmpty()} · Bus-Bluetooth" +
                     if (changed == leg.stations.lastIndex) " · hier steigst du aus" else "",
@@ -230,19 +230,23 @@ class TripCompanionService : Service(), LocationListener {
             return
         }
         val fix = latestFix
+        val now = System.currentTimeMillis()
+        // without any fix the timetable keeps the ride going
         val announcement = fix?.let {
             engine.update(JourneyFix(it.latitude, it.longitude, if (it.hasAccuracy()) it.accuracy else Float.POSITIVE_INFINITY,
                 (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1_000_000,
-                it.elapsedRealtimeNanos / 1_000_000, if (it.hasSpeed()) it.speed else null), System.currentTimeMillis())
-        }
+                it.elapsedRealtimeNanos / 1_000_000, if (it.hasSpeed()) it.speed else null), now)
+        } ?: engine.tick(now)
         val message = when {
             engine.arrived -> "Ausstiegshaltestelle erreicht · Begleitung endet"
             (fix == null || !engine.hasGoodFix) && state.busMatched -> "Nächster Halt: ${leg.stations.getOrNull(engine.nextStopIndex ?: -1)?.name.orEmpty()} · Bus-Bluetooth, GPS ungenau" +
                 if (engine.nextStopIndex == leg.stations.lastIndex) " · hier steigst du aus" else ""
+            (fix == null || !engine.hasGoodFix) && engine.nextStopIndex != null -> "Nächster Halt: ${leg.stations.getOrNull(engine.nextStopIndex!!)?.name.orEmpty()} · nach Fahrplan, GPS ungenau" +
+                if (engine.nextStopIndex == leg.stations.lastIndex) " · hier steigst du aus" else ""
             fix == null || !engine.hasGoodFix -> "Kein genauer Standort · keine verlässliche Haltestellenansage"
             engine.nextStopIndex == null -> "Warte auf eine Haltestelle deiner Fahrt · bitte im Fahrzeug starten"
             else -> "Nächster Halt: ${leg.stations.getOrNull(engine.nextStopIndex!!)?.name.orEmpty()}" +
-                if (engine.nextStopIndex == leg.stations.lastIndex) " · hier steigst du aus" else ""
+                (if (engine.nextStopIndex == leg.stations.lastIndex) " · hier steigst du aus" else "") + (engine.note?.let { " · $it" } ?: "")
         }
         TripCompanion.mutableState.value = TripCompanion.state.value.copy(
             message = message, lastAnnouncement = announcement?.text ?: state.lastAnnouncement,

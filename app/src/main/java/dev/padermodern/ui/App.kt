@@ -1,6 +1,9 @@
 package dev.padermodern.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -153,8 +156,9 @@ fun PaderModernApp(vm: AppViewModel = viewModel()) {
             ),
             enterTransition = { fadeIn() + slideInHorizontally { it / 8 } },
             exitTransition = { fadeOut() },
-            popEnterTransition = { fadeIn() },
-            popExitTransition = { fadeOut() + slideOutHorizontally { it / 8 } },
+            // the page below is already there, the closing page just fades out
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { fadeOut(tween(200)) },
         ) {
             composable("departures") {
                 DeparturesScreen(
@@ -250,5 +254,9 @@ fun PaderModernApp(vm: AppViewModel = viewModel()) {
                 TripDetailScreen(vm, onBack = { nav.popBackStack() }, onStation = ::openBoard)
             }
         }
+        // Registered after the NavHost so it wins over its seekable predictive back:
+        // the page stays put during the gesture and only shrinks once back is committed.
+        val canPop = nav.previousBackStackEntry != null
+        BackHandler(enabled = canPop) { nav.popBackStack() }
     }
 }

@@ -5,9 +5,15 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// Intermediate stop of a leg: id, name, planned arrival and departure (unix seconds).
+/// Intermediate stop of a leg: id, name, planned arrival and departure (unix seconds), `[lat, lon]` when known.
 #[derive(Clone, Serialize, Debug, PartialEq)]
-pub struct Via { pub id: String, pub name: String, pub arr: i64, pub dep: i64 }
+pub struct Via {
+    pub id: String, pub name: String, pub arr: i64, pub dep: i64,
+    #[serde(skip_serializing_if = "is_unplaced")]
+    pub pos: [f64; 2],
+}
+
+fn is_unplaced(p: &[f64; 2]) -> bool { p[0] == 0.0 && p[1] == 0.0 }
 
 #[derive(Clone, Serialize, Debug, PartialEq)]
 pub struct Leg {
@@ -164,7 +170,7 @@ pub fn parse_transitous(v: &Value, at: i64) -> Result<Plan, String> {
             dep: ts(&l["scheduledStartTime"]).or_else(|| ts(&l["startTime"]))?,
             arr: ts(&l["scheduledEndTime"]).or_else(|| ts(&l["endTime"]))?,
             via: l["intermediateStops"].as_array().map(|a| a.iter().filter_map(|x| Some(Via {
-                id: s(&x["stopId"]), name: s(&x["name"]),
+                id: s(&x["stopId"]), name: s(&x["name"]), pos: pos(x),
                 arr: ts(&x["scheduledArrival"]).or_else(|| ts(&x["arrival"]))?,
                 dep: ts(&x["scheduledDeparture"]).or_else(|| ts(&x["departure"])).unwrap_or(0),
             })).collect()).unwrap_or_default(),
@@ -382,6 +388,9 @@ mod tests {
         let ride = p.itins[0].legs.iter().find(|l| l.transit()).unwrap();
         assert!(ride.from_pos[0] > 50.0 && ride.from_pos[0] < 53.0);
         assert!(p.itins.iter().flat_map(|i| &i.legs).any(|l| !l.via.is_empty()));
+        // stops in between carry their position, trains are placed on their track with it
+        let vias: Vec<&Via> = p.itins.iter().flat_map(|i| &i.legs).flat_map(|l| &l.via).collect();
+        assert!(vias.iter().all(|v| v.pos[0] > 50.0 && v.pos[0] < 53.0 && v.pos[1] > 5.0 && v.pos[1] < 11.0), "every stop in between has a position");
     }
 
     #[test] fn track_is_thinned_and_survives_the_round_trip() {

@@ -39,6 +39,7 @@ import dev.padermodern.data.LiveTrip
 import dev.padermodern.data.PartialRoute
 import dev.padermodern.data.Phase
 import dev.padermodern.data.Route
+import dev.padermodern.data.VehicleProfile
 
 private class Problem(val text: String, val action: String? = null, val intent: Intent? = null)
 
@@ -109,6 +110,7 @@ fun CompanionDialog(tripId: String, route: Route, onDismiss: () -> Unit) {
                 if (active) {
                     ActiveContent(
                         state, notificationsOn, context, testAsked,
+                        showBluetooth = (route.partialRoutes.getOrNull(state.legIndex)?.let { VehicleProfile.of(it) }) == null,
                         onTest = { testAsked = true; TripCompanion.command(context, TripCompanion.TEST) },
                         onBluetooth = { on ->
                             problem = null
@@ -164,6 +166,7 @@ private fun ActiveContent(
     notificationsOn: Boolean,
     context: Context,
     testAsked: Boolean,
+    showBluetooth: Boolean,
     onTest: () -> Unit,
     onBluetooth: (Boolean) -> Unit,
 ) {
@@ -221,7 +224,7 @@ private fun ActiveContent(
             Text("Wiederholen", maxLines = 1)
         }
     }
-    Row(
+    if (showBluetooth) Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(state.busEnabled, role = Role.Switch, onValueChange = onBluetooth).testTag("companion_bluetooth"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

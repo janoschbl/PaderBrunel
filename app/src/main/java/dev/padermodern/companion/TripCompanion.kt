@@ -41,8 +41,8 @@ object TripCompanion {
     }
 
     fun start(context: Context, tripId: String, route: Route, legIndex: Int) {
-        // keep route payloads out of binder transactions
-        val snapshot = route.copy(partialRoutes = route.partialRoutes.map { it.copy(encodedPath = null) })
+        // keep route payloads small, only the followed leg needs its track (a train is placed on it)
+        val snapshot = route.copy(partialRoutes = route.partialRoutes.mapIndexed { i, leg -> if (i == legIndex) leg else leg.copy(encodedPath = null) })
         check(context.getSharedPreferences("trip_companion", Context.MODE_PRIVATE).edit()
             .putString("route", SrsApi.json.encodeToString(Route.serializer(), snapshot))
             .putString("tripId", tripId).putInt("legIndex", legIndex).commit()) { "Fahrt konnte nicht gespeichert werden" }

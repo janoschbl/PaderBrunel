@@ -32,7 +32,7 @@ class BluetoothReceptionDeviceTest {
         var scanner: PassiveBusScanner? = null
         try {
             instrumentation.runOnMainSync {
-                scanner = PassiveBusScanner(context, { _, _, _ -> }, { active, text -> running.set(active); message.set(text) })
+                scanner = PassiveBusScanner(context, { _, _, _, _ -> }, { active, text -> running.set(active); message.set(text) })
                 scanner!!.start()
             }
             Thread.sleep(3_000)

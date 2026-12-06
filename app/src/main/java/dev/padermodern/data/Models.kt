@@ -16,6 +16,8 @@ data class Station(
     val expectedDate: String? = null,
     val canceled: Boolean = false,
     val distance: Int = 0,
+    /** Planned departure when the vehicle waits here, so [date] is the arrival. Only rail rides from the backend set it. */
+    val departure: String? = null,
 ) {
     val key: String get() = id ?: "$latitude:$longitude"
 
@@ -74,6 +76,8 @@ data class PartialRoute(
     val arrivalDate: String? = null,
     val expectedDepartureDate: String? = null,
     val expectedArrivalDate: String? = null,
+    /** The backend's vehicle class (`REGIONAL_RAIL`, `HIGHSPEED_RAIL` ...), null for other sources. */
+    val product: String? = null,
 ) {
     val isWalk: Boolean get() = clazz == "walkway" || type == 100
 
